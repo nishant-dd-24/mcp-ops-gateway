@@ -1,0 +1,214 @@
+{
+  "id": "access-review",
+  "name": "Monthly access review",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Monthly access review\nOn the 1st at 07:00: who has which tools, who approved what, what was denied, and whether the audit log is intact.\n\nKeep the reports. The head hash in each one is the outside copy that shows whether the log was rolled back later.",
+        "width": 640,
+        "height": 180
+      },
+      "id": "741f496c-df87-58b6-9576-d564ff360768",
+      "name": "Note -260",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -260,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 1 * *"
+            }
+          ]
+        }
+      },
+      "id": "bf41d4bb-1e94-5d83-8550-e40e4e38fff1",
+      "name": "First of the month",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.EXECUTOR_URL }}/audit/summary",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "month",
+              "value": "={{ $now.setZone('utc').minus({ months: 1 }).toFormat('yyyy-MM') }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.ACCESS_REVIEW_TOKEN }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "54e8e91c-4d4c-55ff-9a22-8d7239300c53",
+      "name": "Get last month's log summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $input.first().json;\nconst list = (title, lines) => [title, ...(lines.length ? lines : ['none']).map((line) => `- ${line}`), ''];\nconst counts = (record) => Object.entries(record).map(([name, count]) => `${name}: ${count}`);\n\nconst text = [\n  `Access review for ${r.month}`,\n  '',\n  r.chain.ok\n    ? `Audit log intact: ${r.chain.rows_checked} rows, head ${r.chain.head_hash}`\n    : `AUDIT LOG BROKEN at row ${r.chain.bad_row_id}: ${r.chain.problem}`,\n  '',\n  ...list('People', r.users.map((u) =>\n    `${u.user_id} (${u.role}), ${u.can_approve ? 'can approve' : \"can't approve\"}, ${u.log_entries} log entries, tools: ${u.tools.join(', ')}`)),\n  ...list('Decisions', r.decisions.map((d) =>\n    `${d.request_id}: ${d.decision} by ${d.decided_by}, requested by ${d.requested_by}, $${d.amount_usd}`)),\n  ...list('Denials', counts(r.denials_by_code)),\n  ...list('Log events', counts(r.events)),\n].join('\\n').trimEnd();\n\nreturn [{ json: { month: r.month, chain_ok: r.chain.ok, head_hash: r.chain.head_hash, text } }];"
+      },
+      "id": "bf265a2a-2c7f-5d0f-b581-ec70e62ad4f0",
+      "name": "Write the report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "993594ce-1d6a-5ad9-a0e0-6e1d62eb76b8",
+              "leftValue": "={{ $env.REPORT_WEBHOOK_URL ?? '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "043e278f-42d1-5283-bf82-7a07d6a5eff9",
+      "name": "Report address set?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.REPORT_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { text: $json.text } }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "bb424688-7a91-58b7-9d8b-f2f04d111439",
+      "name": "Send the report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        -100
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "3f30ac04-d2d6-580b-8ffa-abb024f91704",
+      "name": "Keep it in the run history",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        720,
+        100
+      ]
+    }
+  ],
+  "connections": {
+    "First of the month": {
+      "main": [
+        [
+          {
+            "node": "Get last month's log summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get last month's log summary": {
+      "main": [
+        [
+          {
+            "node": "Write the report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the report": {
+      "main": [
+        [
+          {
+            "node": "Report address set?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report address set?": {
+      "main": [
+        [
+          {
+            "node": "Send the report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Keep it in the run history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
