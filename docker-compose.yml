@@ -1,0 +1,142 @@
+# The whole system on one machine. Start with: cp .env.example .env && docker compose up --build --wait
+#
+# Each service gets only the secrets it needs. The networks keep the gateway and the approval
+# service apart: they share a database but have no route to each other.
+
+name: mcp-ops-gateway
+
+x-app: &app
+  image: mcp-ops-gateway:local
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+x-app-env: &app-env
+  TEST_BACKEND: postgres
+  ACCESS_TOKEN_DIGESTS: ${ACCESS_TOKEN_DIGESTS:?copy .env.example to .env first}
+  SIGNING_KEY: ${SIGNING_KEY:?copy .env.example to .env first}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ops_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env first}
+      POSTGRES_DB: ops
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks: [gateway_data, executor_data]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U ops_owner -d ops"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Runs once: sets the role passwords and loads the demo data. The only service with the owner login.
+  seed:
+    <<: *app
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM python:3.13-slim
+        ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+        WORKDIR /app
+        COPY pyproject.toml ./
+        COPY src ./src
+        COPY db ./db
+        RUN pip install --no-cache-dir -e . && useradd --system --uid 10001 app
+        USER app
+    command: [python, -m, mcp_gateway.seed]
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgresql://ops_owner:${POSTGRES_PASSWORD}@postgres:5432/ops
+      MCP_READONLY_PASSWORD: ${MCP_READONLY_PASSWORD:?copy .env.example to .env first}
+      MCP_EXECUTOR_PASSWORD: ${MCP_EXECUTOR_PASSWORD:?copy .env.example to .env first}
+    networks: [gateway_data]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  gateway:
+    <<: *app
+    command: [python, -m, mcp_gateway.gateway]
+    environment:
+      <<: *app-env
+      GATEWAY_DATABASE_URL: postgresql://mcp_readonly:${MCP_READONLY_PASSWORD}@postgres:5432/ops
+      GATEWAY_HOST: 0.0.0.0
+      GATEWAY_ALLOWED_HOSTS: ${GATEWAY_ALLOWED_HOSTS:-}
+      SPEND_LIMIT: ${SPEND_LIMIT:-}
+      APPROVAL_BASE_URL: ${APPROVAL_BASE_URL:-http://127.0.0.1:8002}
+      APPROVAL_WEBHOOK_URL: ${APPROVAL_WEBHOOK_URL:-http://n8n:5678/webhook/approval-router}
+      APPROVAL_WEBHOOK_SECRET: ${APPROVAL_WEBHOOK_SECRET:?copy .env.example to .env first}
+    ports: ["127.0.0.1:8001:8001"]
+    networks: [gateway_data, webhooks]
+    depends_on:
+      seed: {condition: service_completed_successfully}
+    healthcheck: &health
+      test: [CMD, python, -c, "import urllib.request as r; r.urlopen('http://127.0.0.1:8001/healthz', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  executor:
+    <<: *app
+    command: [python, -m, mcp_gateway.executor]
+    environment:
+      <<: *app-env
+      EXECUTOR_DATABASE_URL: postgresql://mcp_executor:${MCP_EXECUTOR_PASSWORD}@postgres:5432/ops
+      EXECUTOR_HOST: 0.0.0.0
+      ACCESS_REVIEW_TOKEN: ${ACCESS_REVIEW_TOKEN:?copy .env.example to .env first}
+    ports: ["127.0.0.1:8002:8002"]
+    networks: [executor_data, approvals]
+    depends_on:
+      seed: {condition: service_completed_successfully}
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "import urllib.request as r; r.urlopen('http://127.0.0.1:8002/healthz', timeout=2)"]
+
+  # Imports and publishes both workflows on every start, then serves them.
+  n8n:
+    image: n8nio/n8n:3.7.6
+    entrypoint: [sh, -c]
+    command:
+      - |
+        n8n import:workflow --separate --input=/workflows &&
+        n8n publish:workflow --id=approval-router &&
+        n8n publish:workflow --id=access-review &&
+        exec n8n start
+    environment:
+      N8N_LISTEN_ADDRESS: 0.0.0.0
+      WEBHOOK_URL: http://127.0.0.1:5678/
+      GENERIC_TIMEZONE: ${TIMEZONE:-UTC}
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      EXECUTOR_URL: http://executor:8002
+      APPROVAL_WEBHOOK_SECRET: ${APPROVAL_WEBHOOK_SECRET}
+      ACCESS_REVIEW_TOKEN: ${ACCESS_REVIEW_TOKEN}
+      APPROVER_NOTIFY_URL: ${APPROVER_NOTIFY_URL:-}
+      REPORT_WEBHOOK_URL: ${REPORT_WEBHOOK_URL:-}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflows:/workflows:ro
+    ports: ["127.0.0.1:5678:5678"]
+    networks: [webhooks, approvals]
+    healthcheck:
+      test: [CMD-SHELL, "wget -q -O /dev/null http://127.0.0.1:5678/healthz/readiness"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+
+networks:
+  gateway_data:
+    internal: true
+  executor_data:
+    internal: true
+  webhooks:
+  approvals:
+
+volumes:
+  postgres_data:
+  n8n_data:
