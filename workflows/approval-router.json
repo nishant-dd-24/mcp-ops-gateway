@@ -1,0 +1,539 @@
+{
+  "id": "approval-router",
+  "name": "Approval router",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Approval router\nA write request arrives from the gateway, a person decides in the form, and the approval service is told with that person's own token.\n\nThis workflow has no approval rights of its own. The approval service checks who decided, blocks self-approval, and reads the request from the database, not from here.",
+        "width": 640,
+        "height": 200
+      },
+      "id": "456a3cbe-33c4-5893-9016-214d56de7685",
+      "name": "Note -260",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -260,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "approval-router",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1a754afc-cf8d-5bd8-8d51-9414f0ee78ce",
+      "name": "Write request received",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -240,
+        0
+      ],
+      "webhookId": "a47284ae-05c3-5bb7-bf5b-b8148fb7c8d6"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "02bf7a52-841c-56b5-983e-a06cb5b32129",
+              "leftValue": "={{ $env.APPROVAL_WEBHOOK_SECRET }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "240183d1-3a50-56e9-ab37-aa427718d820",
+              "leftValue": "={{ $json.headers['x-approval-secret'] ?? '' }}",
+              "rightValue": "={{ $env.APPROVAL_WEBHOOK_SECRET }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "194c7aad-af81-55f0-a47c-5b8559e10c7d",
+      "name": "Secret matches?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -20,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"accepted\": false}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "c3553df5-f1e7-521a-a59c-66ec979628f5",
+      "name": "Refuse",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        220,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"accepted\": true}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "c6805b28-0d68-580d-88b9-62b931e10db7",
+      "name": "Accept",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        220,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ca020c23-b317-5e4f-8847-64ac3315b3b2",
+              "leftValue": "={{ $env.APPROVER_NOTIFY_URL ?? '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "64098476-99c2-5869-844d-42796143084e",
+      "name": "Notification address set?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.APPROVER_NOTIFY_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { text: 'Refund of $' + ($('Write request received').item.json.body.payload.amount_cents / 100).toFixed(2) + ' on order ' + $('Write request received').item.json.body.payload.order_id + ' is waiting for approval: ' + $execution.resumeFormUrl } }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "82415e6d-e9c1-5133-86c8-c593b6dd00dd",
+      "name": "Notify approver",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        -140
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "resume": "form",
+        "formTitle": "=Refund ${{ ($('Write request received').item.json.body.payload.amount_cents / 100).toFixed(2) }} on order {{ $('Write request received').item.json.body.payload.order_id }}",
+        "formDescription": "=Requested by {{ String($('Write request received').item.json.body.payload.requester_id).replace(/&/g, '&amp;').replace(/</g, '&lt;') }}, ticket {{ $('Write request received').item.json.body.payload.ticket_id }}.\nReason given: {{ String($('Write request received').item.json.body.payload.reason).replace(/&/g, '&amp;').replace(/</g, '&lt;') }}\n\nThe order and the customer's message: {{ $('Write request received').item.json.body.approval_url }}\nExpires at {{ $('Write request received').item.json.body.payload.expires_at }}.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Decision",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Approve"
+                  },
+                  {
+                    "option": "Reject"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Your access token",
+              "fieldType": "password",
+              "requiredField": true
+            }
+          ]
+        },
+        "responseMode": "responseNode",
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 15,
+        "resumeUnit": "minutes",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "82138498-e27c-5218-921f-20278cc44be5",
+      "name": "Wait for a person",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        920,
+        0
+      ],
+      "webhookId": "8dc472b8-303f-5f41-bcb7-fa8131779714"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b5ed44d0-f00e-55fc-84e3-d2cf93b4cd5d",
+              "leftValue": "={{ $json.Decision ?? '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "348a9909-8952-52d5-b408-05b5dab969ea",
+      "name": "Answered in time?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1140,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "04bfd66b-f2c4-545b-9095-58f08272b3b4",
+              "leftValue": "={{ $json.Decision }}",
+              "rightValue": "Approve",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c40b5164-7f90-54b7-a013-e81ebeff35b6",
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1360,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.EXECUTOR_URL }}/approvals/{{ $('Write request received').item.json.body.request_id }}/approve",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json['Your access token'] }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { payload_sha256: $('Write request received').item.json.body.payload_sha256 } }}",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "c2515afe-dcbc-55e2-9d8c-1479fe317d6b",
+      "name": "POST approve",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.EXECUTOR_URL }}/approvals/{{ $('Write request received').item.json.body.request_id }}/reject",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json['Your access token'] }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { payload_sha256: $('Write request received').item.json.body.payload_sha256 } }}",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "1a9fe948-e790-5585-9286-83e007cfb9ec",
+      "name": "POST reject",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.statusCode === 200 ? $json.body.message : 'Nothing was changed. ' + ($json.body?.message ?? 'The approval service did not answer.') + ' Request: ' + $('Write request received').item.json.body.approval_url }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode ?? 502 }}"
+        }
+      },
+      "id": "6cbee35c-cbb3-5c7b-bbca-ab612f458155",
+      "name": "Show the outcome",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1840,
+        -60
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "bc77a691-f350-5f53-897d-01206e4f67f0",
+      "name": "Expired without an answer",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1360,
+        160
+      ]
+    }
+  ],
+  "connections": {
+    "Write request received": {
+      "main": [
+        [
+          {
+            "node": "Secret matches?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Secret matches?": {
+      "main": [
+        [
+          {
+            "node": "Accept",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refuse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accept": {
+      "main": [
+        [
+          {
+            "node": "Notification address set?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notification address set?": {
+      "main": [
+        [
+          {
+            "node": "Notify approver",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait for a person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify approver": {
+      "main": [
+        [
+          {
+            "node": "Wait for a person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for a person": {
+      "main": [
+        [
+          {
+            "node": "Answered in time?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answered in time?": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Expired without an answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "POST approve",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "POST reject",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST approve": {
+      "main": [
+        [
+          {
+            "node": "Show the outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST reject": {
+      "main": [
+        [
+          {
+            "node": "Show the outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  },
+  "pinData": {}
+}
