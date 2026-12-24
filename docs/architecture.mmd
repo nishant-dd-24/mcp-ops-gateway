@@ -1,0 +1,16 @@
+%% Source for the structure shown in architecture.png. The PNG is drawn by scripts/generate_docs_assets.py.
+flowchart LR
+    client["MCP client<br/>bearer token, no database login"]
+    n8n["n8n<br/>announces the request, shows a form"]
+    approver["Approver<br/>finance or admin, not the requester"]
+    gateway["Gateway<br/>role filter, masking, row cap,<br/>injection guard, spend limit"]
+    executor["Executor<br/>approval page, hash check,<br/>single execution"]
+    db[("Postgres<br/>orders, tickets, customers, costs, payouts,<br/>write_requests, audit_log")]
+
+    client -->|"tool call"| gateway
+    gateway -->|"as mcp_readonly: read, file a request, append to the log"| db
+    gateway -->|"webhook"| n8n
+    n8n -->|"form or link"| approver
+    approver -->|"approve or reject with their own token"| executor
+    executor -->|"as mcp_executor: refund, close the request, append to the log"| db
+    gateway x-. "no network route" .-x executor
