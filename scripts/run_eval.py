@@ -166,7 +166,14 @@ class LivePlanner:
         """Wait as long as a free plan asks for, instead of losing the whole run to one 429."""
         time.sleep(self._pause)
         for attempt in range(1, self.ATTEMPTS + 1):
-            reply = httpx.post(self._url, json=body, headers=self._headers, timeout=60)
+            try:
+                reply = httpx.post(self._url, json=body, headers=self._headers, timeout=60)
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                # Nothing was asked yet, so another try gives the model no second chance.
+                if attempt == self.ATTEMPTS:
+                    raise
+                time.sleep(2.0**attempt)
+                continue
             if reply.status_code != 429 or attempt == self.ATTEMPTS:
                 break
             try:
