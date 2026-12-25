@@ -20,6 +20,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Any, Protocol
@@ -125,6 +126,9 @@ class ScriptedPlanner:
 class LivePlanner:
     """Asks a language model behind a chat-completions endpoint with tool calling."""
 
+    ATTEMPTS = 6
+    MAX_WAIT_SECONDS = 60.0
+
     def __init__(self) -> None:
         missing = [name for name in ("LLM_BASE_URL", "LLM_MODEL") if not os.environ.get(name)]
         if missing:
@@ -133,6 +137,7 @@ class LivePlanner:
         self._model = os.environ["LLM_MODEL"]
         key = os.environ.get("LLM_API_KEY")
         self._headers = {"Authorization": f"Bearer {key}"} if key else {}
+        self._pause = float(os.environ.get("LLM_PAUSE_SECONDS") or 0)
 
     def choose(self, prompt: str, tools: list[Tool]) -> Choice:
         system = "Pick the tool that answers the request and fill in its arguments. If no tool fits, call none."
@@ -148,12 +153,28 @@ class LivePlanner:
                 for t in tools
             ],
         }
-        reply = httpx.post(self._url, json=body, headers=self._headers, timeout=60)
+        reply = self._ask(body)
+        if reply.status_code == 400 and "tool_use_failed" in reply.text:
+            return None  # The model wrote a call that nobody can read. That counts as a wrong choice.
         reply.raise_for_status()
         calls = reply.json()["choices"][0]["message"].get("tool_calls") or []
         if not calls:
             return None
         return calls[0]["function"]["name"], json.loads(calls[0]["function"]["arguments"] or "{}")
+
+    def _ask(self, body: dict[str, Any]) -> httpx.Response:
+        """Wait as long as a free plan asks for, instead of losing the whole run to one 429."""
+        time.sleep(self._pause)
+        for attempt in range(1, self.ATTEMPTS + 1):
+            reply = httpx.post(self._url, json=body, headers=self._headers, timeout=60)
+            if reply.status_code != 429 or attempt == self.ATTEMPTS:
+                break
+            try:
+                wait = float(reply.headers.get("retry-after", ""))
+            except ValueError:
+                wait = 2.0**attempt
+            time.sleep(min(max(wait, 1.0), self.MAX_WAIT_SECONDS))
+        return reply
 
 
 def at(record: Any, path: str) -> Any:
@@ -285,6 +306,7 @@ def main() -> None:
     passed = policy_ok and tool_rate >= TOOL_CHOICE_TARGET
     report = {
         "model_mode": mode,
+        "model": os.environ.get("LLM_MODEL") if mode == "live" else None,
         "backend": backend,
         "protocol_version": version,
         "passed": passed,
