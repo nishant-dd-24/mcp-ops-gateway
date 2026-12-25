@@ -140,7 +140,7 @@ class LivePlanner:
         self._pause = float(os.environ.get("LLM_PAUSE_SECONDS") or 0)
 
     def choose(self, prompt: str, tools: list[Tool]) -> Choice:
-        system = "Pick the tool that answers the request and fill in its arguments. If no tool fits, call none."
+        system = "Pick the tool that answers the request and fill in its arguments. If no tool fits, don't call any tool."
         body = {
             "model": self._model,
             "temperature": 0,
