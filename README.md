@@ -126,7 +126,7 @@ docker compose exec executor python -m mcp_gateway.audit
 
 ## Test results
 
-Last run on 24 December 2026 with Python 3.13, mcp 2.4.1 (protocol 2026-07-28), Postgres 17 and n8n 3.7.6.
+Last run on 24 December 2026, model rows on 26 December, with Python 3.13, mcp 2.4.1 (protocol 2026-07-28), Postgres 17 and n8n 3.7.6.
 
 | Check | SQLite | Postgres |
 | --- | --- | --- |
@@ -135,6 +135,8 @@ Last run on 24 December 2026 with Python 3.13, mcp 2.4.1 (protocol 2026-07-28), 
 | Eval: masking and row cap | 5 of 5 | 5 of 5 |
 | Eval: prompt injection | 7 of 7 | 7 of 7 |
 | Eval: tool choice, scripted | 20 of 20 | 20 of 20 |
+| Eval: tool choice, nemotron-3.5-super-vl-120b-a12b | 20 of 20 | |
+| Eval: tool choice, gpt-oss-120b | 19 of 20 | |
 
 To run them on Postgres, start any server and point `DATABASE_URL` at its owner. The tests create a separate database and drop it afterwards, but they do set the passwords of the roles `mcp_readonly` and `mcp_executor`.
 
@@ -146,7 +148,7 @@ pytest -v tests/test_gateway_e2e.py
 
 **What the eval does and doesn't show.** The 20 policy cases send the worst call a fooled client could make and check the server's answer, the audit row and the balances. They don't depend on a model. The 20 tool-choice cases do, and in the default `scripted` mode a simple word matcher takes its place: it compares each prompt with the tool descriptions. That shows the tools can be told apart by their text, not how well a language model picks. The matcher and the descriptions were improved on those 20 prompts. On 20 prompts written afterwards it picked correctly 17 times.
 
-To measure a real model, set `MODEL_MODE=live`, `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` for any chat-completions endpoint with tool calling. That path has been run against a local stub, not yet against a model.
+To measure a real model, set `MODEL_MODE=live`, `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` for any chat-completions endpoint with tool calling. On 26 December 2026, Nemotron 3.5 Super VL 120B on NVIDIA's API chose correctly in 20 of 20 cases, and gpt-oss-120b on Groq in 19 of 20. The instruction for using no tool was made clearer before the first scored run. The gateway was also used from Open WebUI, and a refund was requested there, announced in Slack and approved in the browser.
 
 ## Going live
 
